@@ -6,7 +6,9 @@
 set -eu
 
 SRCDIR="$(cd "$(dirname "$0")" && pwd)"
-OUTDIR="${1:-$SRCDIR/dist}"
+OUTDIR_RAW="${1:-$SRCDIR/dist}"
+mkdir -p "$OUTDIR_RAW"
+OUTDIR="$(cd "$OUTDIR_RAW" && pwd)"
 STAGE="$OUTDIR/stage"
 
 ID=$(sed -n 's/^id=//p' "$SRCDIR/module.prop" | head -n 1 | tr -d '\r\n')
@@ -64,20 +66,16 @@ done
 
 if command -v zip >/dev/null 2>&1; then
   ( cd "$STAGE" && zip -qr "$ZIP" . )
-elif command -v python3 >/dev/null 2>&1; then
-  python3 - "$STAGE" "$ZIP" <<'PY'
-import os, sys, zipfile
-stage, out = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for root, dirs, files in os.walk(stage):
-        dirs.sort()
-        for fn in sorted(files):
-            full = os.path.join(root, fn)
-            rel = os.path.relpath(full, stage).replace("\\", "/")
-            zf.write(full, rel)
-PY
-elif command -v python >/dev/null 2>&1; then
-  python - "$STAGE" "$ZIP" <<'PY'
+elif command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+  PY_BIN="python"
+  command -v python3 >/dev/null 2>&1 && PY_BIN="python3"
+  PY_STAGE="$STAGE"
+  PY_ZIP="$ZIP"
+  if command -v cygpath >/dev/null 2>&1; then
+    PY_STAGE="$(cygpath -w "$STAGE")"
+    PY_ZIP="$(cygpath -w "$ZIP")"
+  fi
+  "$PY_BIN" - "$PY_STAGE" "$PY_ZIP" <<'PY'
 import os, sys, zipfile
 stage, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:

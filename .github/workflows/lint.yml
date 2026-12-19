@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Module scripts run under Android's sh (mksh/ash), not bash.
       - name: Run ShellCheck (POSIX sh)

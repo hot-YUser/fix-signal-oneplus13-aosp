@@ -318,6 +318,20 @@ class ModuleShellTests(unittest.TestCase):
         self.assertTrue(props["updateJson"].endswith("/update.json"))
         self.assertIn(props["id"], update["zipUrl"])
 
+    def test_build_sh_accepts_relative_output_dir(self):
+        rel_out = "rel_dist"
+        res = subprocess.run(
+            [SHELL, str(ROOT / "build.sh"), rel_out],
+            cwd=self.work,
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        zips = list((self.work / rel_out).glob("*.zip"))
+        self.assertEqual(len(zips), 1, f"expected 1 built zip in {self.work / rel_out}: {zips}")
+        self.assertGreater(zips[0].stat().st_size, 1_000_000)
+
 
 if __name__ == "__main__":
     unittest.main()

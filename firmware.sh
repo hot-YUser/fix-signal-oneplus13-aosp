@@ -152,6 +152,44 @@ ${_name}"
   printf '%s\n' "$_found" | sort -n
 }
 
+# Resolve which bundled generation to activate inside $moddir.
+# - Single-generation ZIPs (official per-generation releases): always activate the
+#   bundled generation (still records DETECT_GEN / DETECT_SOURCE so scripts can warn
+#   if the detected vendor generation differs from the package the user chose).
+# - Multi-generation bundles: require an exact match against detected generation.
+# Sets ACTIVE_GEN and ACTIVE_MISMATCH ("0" or "1") on success.
+resolve_active_gen() {
+  _moddir="$1"
+  ACTIVE_GEN=""
+  ACTIVE_MISMATCH="0"
+  _gens=$(list_bundled_gens "$_moddir") || return 1
+  _count=0
+  _only=""
+  for _g in $_gens; do
+    _count=$(( _count + 1 ))
+    _only="$_g"
+  done
+
+  if detect_firmware_gen "$_moddir"; then
+    if [ "$_count" -eq 1 ]; then
+      ACTIVE_GEN="$_only"
+      if [ "$DETECT_GEN" != "$_only" ]; then
+        ACTIVE_MISMATCH="1"
+      fi
+      return 0
+    fi
+    ACTIVE_GEN="$DETECT_GEN"
+    return 0
+  fi
+
+  if [ "$_count" -eq 1 ]; then
+    ACTIVE_GEN="$_only"
+    DETECT_SOURCE="single_package"
+    return 0
+  fi
+  return 1
+}
+
 # Read firmware metadata for a specific generation.
 # Usage: load_firmware_meta <gen> <moddir>
 # Sets IMAGE_GEN, IMAGE_PATH, IMAGE_META, IMAGE_FIRMWARE, IMAGE_OTA_VERSION, IMAGE_SIZE, IMAGE_SHA256.

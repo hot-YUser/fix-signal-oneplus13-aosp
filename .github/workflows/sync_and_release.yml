@@ -3,16 +3,17 @@ name: Sync ColorOS Firmware & Release
 on:
   schedule:
     # Automatically check official PJZ110 ColorOS firmware every 6 hours.
+    # Only generations with actual upstream updates are rebuilt and released.
     - cron: '23 */6 * * *'
   repository_dispatch:
     types: [upstream-updated]
   workflow_dispatch:
     inputs:
-      force_release:
-        description: Publish a release even if bundled firmware versions did not change
-        type: boolean
+      target_generations:
+        description: "Leave blank to release only updated generations, 'all' for every generation, or comma list (e.g. '16' or '16,17')"
+        type: string
         required: false
-        default: false
+        default: ''
       pin_version:
         description: Optional exact PJZ110 firmware version to pin (e.g. 17.0.2.300)
         type: string
@@ -24,7 +25,7 @@ on:
         required: false
         default: false
       release_note:
-        description: Optional note recorded in CHANGELOG when force_release is true
+        description: Optional note recorded in CHANGELOG
         type: string
         required: false
         default: ''
@@ -43,7 +44,7 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      FORCE_RELEASE: ${{ inputs.force_release || github.event.client_payload.force_release || false }}
+      TARGET_GENS: ${{ inputs.target_generations || github.event.client_payload.target_generations || '' }}
       PIN_VERSION: ${{ inputs.pin_version || github.event.client_payload.pin_version || '' }}
       DRY_RUN: ${{ inputs.dry_run || false }}
       RELEASE_NOTE: ${{ inputs.release_note || github.event.client_payload.release_note || '' }}
@@ -70,8 +71,8 @@ jobs:
             --report-json work/sync_report.json
             --notes-out work/release_notes.md
           )
-          if [ "${FORCE_RELEASE}" = "true" ]; then
-            args+=(--force-release)
+          if [ -n "${TARGET_GENS}" ]; then
+            args+=(--target-gens "${TARGET_GENS}")
           fi
           if [ -n "${PIN_VERSION}" ]; then
             args+=(--pin-version "${PIN_VERSION}")
@@ -84,6 +85,7 @@ jobs:
           {
             echo "SHOULD_RELEASE=$(jq -r '.should_release' work/sync_report.json)"
             echo "CHANGED=$(jq -r '.changed' work/sync_report.json)"
+            echo "TARGET_GENS_CSV=$(jq -r '.target_gens_csv' work/sync_report.json)"
             echo "DISPLAY_VERSION=$(jq -r '.display_version' work/sync_report.json)"
             echo "RELEASE_TAG=$(jq -r '.release_tag' work/sync_report.json)"
             echo "VERSION_CODE=$(jq -r '.version_code' work/sync_report.json)"
@@ -96,36 +98,39 @@ jobs:
           {
             echo "### No upstream firmware updates detected"
             echo ""
-            echo "All tracked ColorOS generations are already up to date (\`${DISPLAY_VERSION}\`, \`versionCode=${VERSION_CODE}\`)."
+            echo "All tracked ColorOS generations are already up to date."
             echo ""
             echo "| ColorOS | Version | OTA | SHA-256 |"
             echo "| --- | --- | --- | --- |"
             jq -r '.bundled | to_entries[] | "| \(.key) | `\(.value.version)` | `\(.value.ota_version)` | `\(.value.sha256)` |"' work/sync_report.json
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Pre-release lint, unit tests & build gate
+      - name: Pre-release lint, unit tests & per-generation build gate
         if: env.SHOULD_RELEASE == 'true'
         run: |
           set -euo pipefail
           shellcheck -x -s sh build.sh customize.sh firmware.sh post-fs-data.sh action.sh
           python3 -m unittest discover -s tests -v
-          ZIP=$(sh ./build.sh dist "${RELEASE_TAG}")
-          test -f "$ZIP"
-          unzip -l "$ZIP"
-          echo "ZIP_PATH=${ZIP}" >> "$GITHUB_ENV"
+          rm -rf dist
+          sh ./build.sh dist --gen "${TARGET_GENS_CSV}"
+          ls -la dist/*.zip
+          for z in dist/*.zip; do
+            echo "=== Contents of ${z} ==="
+            unzip -l "$z"
+          done
           python3 .github/scripts/sync_firmware.py finalize-notes \
             --report-json work/sync_report.json \
-            --zip-path "$ZIP" \
+            --zip-dir dist \
             --repo "${GITHUB_REPOSITORY}" \
             --notes-out work/release_notes.md
 
-      - name: Upload dry-run artifact
+      - name: Upload dry-run artifacts
         if: env.SHOULD_RELEASE == 'true' && env.DRY_RUN == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: dry-run-${{ env.RELEASE_TAG }}
           path: |
-            ${{ env.ZIP_PATH }}
+            dist/*.zip
             work/release_notes.md
             work/sync_report.json
 
@@ -136,7 +141,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add nvbk module.prop update.json CHANGELOG.md
+          git add nvbk updates module.prop CHANGELOG.md
           if ! git diff --cached --quiet; then
             git commit -m "chore(nvbk): 同步 PJZ110 韌體（${DISPLAY_VERSION}）"
             git push origin HEAD:main
@@ -153,9 +158,9 @@ jobs:
             gh release edit "${RELEASE_TAG}" \
               --title "${RELEASE_TITLE}" \
               --notes-file work/release_notes.md
-            gh release upload "${RELEASE_TAG}" "${ZIP_PATH}" --clobber
+            gh release upload "${RELEASE_TAG}" dist/*.zip --clobber
           else
-            gh release create "${RELEASE_TAG}" "${ZIP_PATH}" \
+            gh release create "${RELEASE_TAG}" dist/*.zip \
               --title "${RELEASE_TITLE}" \
               --notes-file work/release_notes.md
           fi

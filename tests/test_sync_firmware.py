@@ -5,8 +5,10 @@ from __future__ import annotations
 import datetime
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +47,7 @@ class SyncFirmwareTests(unittest.TestCase):
         self.assertEqual(sf.parse_fw_tuple("16.0.10.501"), (16, 0, 10, 501))
         self.assertIsNone(sf.parse_fw_tuple("CPH2653_16.0.10.600(EX01)"))
 
-    def test_direct_release_labels_and_monotonic_timestamp_code(self):
+    def test_per_generation_labels_tags_and_monotonic_timestamp_code(self):
         bundled = {
             15: {"version": "15.0.0.861"},
             16: {"version": "16.0.10.501"},
@@ -53,24 +55,63 @@ class SyncFirmwareTests(unittest.TestCase):
         }
         now = datetime.datetime(2026, 12, 19, 20, 25, 33, tzinfo=datetime.timezone.utc)
         self.assertEqual(
-            sf.build_display_label(bundled, now),
-            "ColorOS 15.0.0.861 / 16.0.10.501 / 17.0.2.300 (2026-12-19)",
+            sf.build_gen_display_label(16, "16.0.10.501", now),
+            "ColorOS 16 (16.0.10.501 · 2026-12-19)",
         )
         self.assertEqual(
-            sf.build_release_title(bundled, now),
-            "OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS 15.0.0.861 / 16.0.10.501 / 17.0.2.300 · 2026-12-19",
+            sf.build_zip_filename("fix-signal-oneplus13-aosp", 17, "17.0.2.300"),
+            "fix-signal-oneplus13-aosp-ColorOS17-17.0.2.300.zip",
         )
-        tag = sf.build_release_tag(bundled, now, existing_tags=set())
-        self.assertEqual(tag, "15.0.0.861-16.0.10.501-17.0.2.300-20261219-2025")
-        # Same-minute rebuild appends seconds so tags never collide
-        tag2 = sf.build_release_tag(bundled, now, existing_tags={tag})
-        self.assertEqual(tag2, "15.0.0.861-16.0.10.501-17.0.2.300-20261219-202533")
+
+        # Single-generation incremental release
+        single_tag = sf.build_release_tag(bundled, [17], now, existing_tags=set())
+        self.assertEqual(single_tag, "ColorOS17-17.0.2.300-20261219-2025")
+        single_tag2 = sf.build_release_tag(bundled, [17], now, existing_tags={single_tag})
+        self.assertEqual(single_tag2, "ColorOS17-17.0.2.300-20261219-202533")
+        self.assertEqual(
+            sf.build_release_title(bundled, [17], now),
+            "OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS 17 (17.0.2.300) · 2026-12-19",
+        )
+
+        # Multi-generation release
+        multi_tag = sf.build_release_tag(bundled, [15, 16, 17], now, existing_tags=set())
+        self.assertEqual(multi_tag, "ColorOS-15.0.0.861-16.0.10.501-17.0.2.300-20261219-2025")
+        self.assertEqual(
+            sf.build_release_title(bundled, [15, 16, 17], now),
+            "OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS 15 (15.0.0.861) / ColorOS 16 (16.0.10.501) / ColorOS 17 (17.0.2.300) · 2026-12-19",
+        )
 
         code1 = sf.compute_timestamp_version_code(0, now)
         self.assertEqual(code1, 261219200)
         code2 = sf.compute_timestamp_version_code(code1, now)
         self.assertEqual(code2, 261219201)
         self.assertLess(code2, 2_147_483_647)
+
+    def test_update_gen_update_json_writes_independent_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sf.update_gen_update_json(
+                root=root,
+                module_id="fix-signal-oneplus13-aosp",
+                gen=16,
+                fw_version="16.0.10.501",
+                display_version="ColorOS 16 (16.0.10.501 · 2026-12-19)",
+                release_tag="ColorOS16-16.0.10.501-20261219-2025",
+                version_code=261219201,
+                repo_slug="hot-YUser/fix-signal-oneplus13-aosp",
+            )
+            feed_file = root / "updates" / "16.json"
+            self.assertNotIn(b"\r", feed_file.read_bytes())
+            data = json.loads(feed_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["version"], "ColorOS 16 (16.0.10.501 · 2026-12-19)")
+            self.assertEqual(data["versionCode"], 261219201)
+            self.assertEqual(
+                data["zipUrl"],
+                "https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases/download/"
+                "ColorOS16-16.0.10.501-20261219-2025/fix-signal-oneplus13-aosp-ColorOS16-16.0.10.501.zip",
+            )
+            self.assertEqual(sf.read_gen_update_code(root, 16), 261219201)
+            self.assertEqual(sf.read_gen_update_code(root, 17), 0)
 
     def test_merge_candidates_prefers_highest_semver_and_priority(self):
         cands = [

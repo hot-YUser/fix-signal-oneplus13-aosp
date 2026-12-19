@@ -120,12 +120,12 @@ case "$SLOT" in
     ;;
 esac
 
-if ! detect_firmware_gen "$MODDIR"; then
+if ! resolve_active_gen "$MODDIR"; then
   echo "ERROR: Unable to detect ColorOS/vendor generation (SDK ${DETECT_SDK:-unknown}); leaving partition unchanged."
   exit 1
 fi
 
-if ! verify_firmware_image "$DETECT_GEN" "$MODDIR"; then
+if ! verify_firmware_image "$ACTIVE_GEN" "$MODDIR"; then
   echo "ERROR: $VERIFY_ERROR; leaving partition unchanged."
   exit 1
 fi
@@ -134,7 +134,11 @@ MODFILE="$IMAGE_PATH"
 NVBK_PART="${BLOCK_ROOT}/bootdevice/by-name/oplusstanvbk${SLOT}"
 
 echo "Device prjname: ${PRJNAME}"
-echo "Generation: ColorOS ${IMAGE_GEN} (source=${DETECT_SOURCE}, SDK=${DETECT_SDK:-unknown})"
+if [ "$ACTIVE_MISMATCH" = "1" ]; then
+  echo "Generation: ColorOS ${IMAGE_GEN} (package pinned; detected=${DETECT_GEN} via ${DETECT_SOURCE}, SDK=${DETECT_SDK:-unknown})"
+else
+  echo "Generation: ColorOS ${IMAGE_GEN} (source=${DETECT_SOURCE}, SDK=${DETECT_SDK:-unknown})"
+fi
 echo "Firmware: ${IMAGE_FIRMWARE} (${IMAGE_OTA_VERSION:-n/a})"
 echo "Image: ${MODFILE} (${IMAGE_SIZE} bytes, sha256=${IMAGE_SHA256:-n/a})"
 echo "Slot: ${SLOT}"

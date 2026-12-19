@@ -93,27 +93,49 @@ def fw_version_str(fw_tuple: tuple[int, int, int, int]) -> str:
     return ".".join(str(x) for x in fw_tuple)
 
 
-def build_display_label(
-    bundled: dict[int, dict[str, str]],
+def build_gen_display_label(
+    gen: int,
+    fw_version: str,
     now_utc: datetime.datetime,
 ) -> str:
-    versions = " / ".join(bundled[g]["version"] for g in sorted(bundled))
-    return f"ColorOS {versions} ({now_utc.strftime('%Y-%m-%d')})"
+    return f"ColorOS {gen} ({fw_version} · {now_utc.strftime('%Y-%m-%d')})"
 
 
 def build_release_tag(
     bundled: dict[int, dict[str, str]],
+    target_gens: list[int],
     now_utc: datetime.datetime,
     existing_tags: set[str] | None = None,
 ) -> str:
     tags = existing_tags or set()
-    joined = "-".join(bundled[g]["version"] for g in sorted(bundled))
+    gens = sorted(target_gens)
     stamp = now_utc.strftime("%Y%m%d-%H%M")
-    candidate = f"{joined}-{stamp}"
+    if len(gens) == 1:
+        g = gens[0]
+        base = f"ColorOS{g}-{bundled[g]['version']}"
+    else:
+        joined = "-".join(bundled[g]["version"] for g in gens)
+        base = f"ColorOS-{joined}"
+    candidate = f"{base}-{stamp}"
     if candidate not in tags:
         return candidate
-    sec_stamp = now_utc.strftime("%Y%m%d-%H%M%S")
-    return f"{joined}-{sec_stamp}"
+    return f"{base}-{now_utc.strftime('%Y%m%d-%H%M%S')}"
+
+
+def build_release_title(
+    bundled: dict[int, dict[str, str]],
+    target_gens: list[int],
+    now_utc: datetime.datetime,
+) -> str:
+    parts = [f"ColorOS {g} ({bundled[g]['version']})" for g in sorted(target_gens)]
+    return (
+        f"OnePlus 13 Signal Fix (AOSP & OOS) · {' / '.join(parts)} · "
+        f"{now_utc.strftime('%Y-%m-%d')}"
+    )
+
+
+def build_zip_filename(module_id: str, gen: int, fw_version: str) -> str:
+    return f"{module_id}-ColorOS{gen}-{fw_version}.zip"
 
 
 def compute_timestamp_version_code(
@@ -764,7 +786,7 @@ def update_module_prop(
     replacements = {
         "version": version,
         "versionCode": str(version_code),
-        "updateJson": f"https://raw.githubusercontent.com/{repo_slug}/main/update.json",
+        "updateJson": f"https://raw.githubusercontent.com/{repo_slug}/main/updates/",
     }
     for line in lines:
         if "=" in line:
@@ -780,31 +802,48 @@ def update_module_prop(
     write_lf(path, "\n".join(out) + "\n")
 
 
-def update_update_json(
-    path: Path,
+def read_gen_update_code(root: Path, gen: int) -> int:
+    path = root / "updates" / f"{gen}.json"
+    if not path.is_file():
+        return 0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return int(data.get("versionCode", 0) or 0)
+    except Exception:
+        return 0
+
+
+def update_gen_update_json(
+    root: Path,
     module_id: str,
+    gen: int,
+    fw_version: str,
     display_version: str,
     release_tag: str,
     version_code: int,
     repo_slug: str,
 ) -> None:
+    zip_name = build_zip_filename(module_id, gen, fw_version)
     payload = {
         "version": display_version,
         "versionCode": version_code,
         "zipUrl": (
             f"https://github.com/{repo_slug}/releases/download/"
-            f"{release_tag}/{module_id}-{release_tag}.zip"
+            f"{release_tag}/{zip_name}"
         ),
         "changelog": f"https://raw.githubusercontent.com/{repo_slug}/main/CHANGELOG.md",
     }
-    write_lf(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    write_lf(
+        root / "updates" / f"{gen}.json",
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+    )
 
 
 def prepend_changelog(
     path: Path,
-    display_version: str,
+    release_title: str,
     release_tag: str,
-    version_code: int,
+    target_gens: list[int],
     changes: list[dict],
     bundled: dict[int, dict[str, str]],
     note: str = "",
@@ -815,29 +854,34 @@ def prepend_changelog(
     existing = path.read_text(encoding="utf-8")
     if marker not in existing:
         raise RuntimeError(f"CHANGELOG marker missing in {path}")
-    entry_lines = [
-        "",
-        f"## {display_version}",
-        "",
-        f"- Tag: `{release_tag}` (`versionCode`: `{version_code}`)",
-    ]
-    if changes:
-        for ch in changes:
-            old_v = ch["old_version"] or "none"
-            entry_lines.append(
-                f"- ColorOS {ch['generation']}: `{old_v}` -> `{ch['new_version']}` "
-                f"(`{ch['ota_version']}`, SHA-256 `{ch['sha256'][:16]}...`, source `{ch['source']}`)"
-            )
-    else:
-        entry_lines.append(
-            f"- {note or 'Bundled verified multi-generation PJZ110 images.'}"
-        )
-    summary = ", ".join(
-        f"ColorOS {g} `{bundled[g]['version']}`" for g in sorted(bundled)
-    )
-    entry_lines.append(f"- Bundled PJZ110 images: {summary}")
     if f"- Tag: `{release_tag}`" in existing:
         return
+
+    heading = " / ".join(
+        f"ColorOS {g} ({bundled[g]['version']})" for g in sorted(target_gens)
+    )
+    today = release_title.rsplit("·", 1)[-1].strip()
+    entry_lines = [
+        "",
+        f"## {heading} ({today})",
+        "",
+        f"- Tag: `{release_tag}`",
+    ]
+    change_by_gen = {ch["generation"]: ch for ch in changes}
+    for g in sorted(target_gens):
+        if g in change_by_gen:
+            ch = change_by_gen[g]
+            old_v = ch["old_version"] or "none"
+            entry_lines.append(
+                f"- ColorOS {g}: `{old_v}` -> `{ch['new_version']}` "
+                f"(`{ch['ota_version']}`, SHA-256 `{ch['sha256'][:16]}...`, source `{ch['source']}`)"
+            )
+        else:
+            m = bundled[g]
+            extra = f" ({note})" if note else ""
+            entry_lines.append(
+                f"- ColorOS {g}: `{m['version']}` (`{m.get('ota_version', m['version'])}`{extra})"
+            )
     entry = "\n".join(entry_lines) + "\n"
     updated = existing.replace(marker, marker + "\n" + entry, 1)
     write_lf(path, updated)
@@ -846,23 +890,23 @@ def prepend_changelog(
 def render_release_notes(
     repo_slug: str,
     module_id: str,
-    display_version: str,
     release_tag: str,
-    version_code: int,
+    target_gens: list[int],
     changes: list[dict],
     bundled: dict[int, dict[str, str]],
-    zip_name: str = "",
-    zip_sha256: str = "",
+    zip_infos: dict[int, dict[str, str | int]] | None = None,
 ) -> str:
+    zips = zip_infos or {}
     gens_label = " / ".join(
-        f"ColorOS {g} (`{bundled[g]['version']}`)" for g in sorted(bundled)
+        f"ColorOS {g} (`{bundled[g]['version']}`)" for g in sorted(target_gens)
     )
     lines = [
-        "針對 **OnePlus 13 中國版 (`PJZ110`, `prjname=23821`)** 於 **AOSP（LineageOS / Evolution X / crDroid 等）** 與 **OxygenOS 15 / 16 / 17** 的通用訊號修復模組。",
+        "針對 **OnePlus 13 中國版 (`PJZ110`, `prjname=23821`)** 於 **AOSP（LineageOS / Evolution X / crDroid 等）** 與 **OxygenOS 15 / 16 / 17** 的獨立分代訊號修復模組。",
         "",
-        f"- **內建官方 `PJZ110` 韌體**：{gens_label}",
-        f"- **發行標籤**：`{release_tag}`（`versionCode`: `{version_code}`）",
-        "- **核心機制**：開機時動態複製原生 `oplusstanvbk` SELinux context（AOSP 自動套用 `vendor_modem_efs_partition_device`、OxygenOS 自動套用 `vendor_custom_ab_block_device`），並依 `ro.vendor.build.fingerprint` 精準判別底層 Vendor 代數（不誤受 Android 17 AOSP SDK 37 干擾）。",
+        f"- **本次發布代數**：{gens_label}",
+        f"- **發行標籤**：`{release_tag}`",
+        "- **選包方式**：依裝置底層 Vendor／系統代數下載對應單一 ZIP（例：Evolution X 12.5／LineageOS 24.0 若底層為 OOS 16 Vendor，請選 **ColorOS 16**；原生 OxygenOS 17 或已升級 OOS 17 Vendor 的 ROM 請選 **ColorOS 17**）。各代 ZIP 內含獨立 `updates/<代數>.json`，Root 管理器只會追蹤同代更新。",
+        "- **核心機制**：開機時動態複製原生 `oplusstanvbk` SELinux context（AOSP 自動套用 `vendor_modem_efs_partition_device`、OxygenOS 自動套用 `vendor_custom_ab_block_device`）。",
         "",
     ]
     if changes:
@@ -878,17 +922,20 @@ def render_release_notes(
 
     lines.extend(
         [
-            "### 內建映像與校驗表",
+            "### 發布檔案與校驗表",
             "",
-            "| 項目 | 韌體版本 / OTA 編號 | 大小 (Bytes) | SHA-256 |",
+            "| 項目 | ColorOS / OTA 編號 | 大小 (Bytes) | SHA-256 |",
             "| --- | --- | ---: | --- |",
         ]
     )
-    if zip_name and zip_sha256:
-        lines.append(f"| `{zip_name}` | `{display_version}` | — | `{zip_sha256}` |")
-    for g in sorted(bundled):
+    for g in sorted(target_gens):
         m = bundled[g]
         ota = m.get("ota_version") or m["version"]
+        if g in zips:
+            zi = zips[g]
+            lines.append(
+                f"| `{zi['name']}` | ColorOS {g} (`{m['version']}`) | {zi['size']} | `{zi['sha256']}` |"
+            )
         lines.append(
             f"| `nvbk/{g}/oplusstanvbk.img` | `{m['version']}` (`{ota}`) | {m['size']} | `{m['sha256']}` |"
         )
@@ -900,17 +947,6 @@ def render_release_notes(
         ]
     )
     return "\n".join(lines)
-
-
-def build_release_title(
-    bundled: dict[int, dict[str, str]],
-    now_utc: datetime.datetime,
-) -> str:
-    versions = " / ".join(bundled[g]["version"] for g in sorted(bundled))
-    return (
-        f"OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS {versions} · "
-        f"{now_utc.strftime('%Y-%m-%d')}"
-    )
 
 
 # --- CLI Entrypoints ---------------------------------------------------------
@@ -1039,34 +1075,73 @@ def cmd_sync(args: argparse.Namespace) -> int:
         return 1
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
+    changed_gens = sorted({ch["generation"] for ch in changes})
+    raw_targets = (args.target_gens or "").strip().lower()
+    if raw_targets == "all":
+        target_gens = sorted(bundled.keys())
+    elif raw_targets:
+        parsed: list[int] = []
+        for tok in raw_targets.split(","):
+            tok = tok.strip()
+            if not tok.isdigit() or int(tok) not in bundled:
+                print(
+                    f"ERROR: requested target generation '{tok}' is not bundled ({sorted(bundled.keys())})",
+                    file=sys.stderr,
+                )
+                return 1
+            parsed.append(int(tok))
+        target_gens = sorted(set(parsed))
+    else:
+        target_gens = changed_gens
+
     changed = bool(changes)
-    should_release = changed or args.force_release
+    should_release = bool(target_gens)
     tags = git_existing_tags(root)
 
     if should_release:
-        display_version = build_display_label(bundled, now_utc)
-        release_tag = build_release_tag(bundled, now_utc, existing_tags=tags)
+        release_tag = build_release_tag(bundled, target_gens, now_utc, existing_tags=tags)
+        release_title = build_release_title(bundled, target_gens, now_utc)
         next_code = compute_timestamp_version_code(current_code, now_utc)
+        summary_label = " / ".join(
+            f"ColorOS {g} ({bundled[g]['version']})" for g in target_gens
+        )
     else:
-        display_version = current_version
         release_tag = ""
+        release_title = ""
         next_code = current_code
+        summary_label = current_version
 
     if should_release and not args.no_meta_update:
-        update_module_prop(root / "module.prop", display_version, next_code, args.repo)
-        update_update_json(
-            root / "update.json",
-            module_id,
-            display_version,
-            release_tag,
+        for g in target_gens:
+            gen_cur_code = max(read_gen_update_code(root, g), current_code)
+            gen_code = compute_timestamp_version_code(gen_cur_code, now_utc)
+            gen_label = build_gen_display_label(g, bundled[g]["version"], now_utc)
+            update_gen_update_json(
+                root=root,
+                module_id=module_id,
+                gen=g,
+                fw_version=bundled[g]["version"],
+                display_version=gen_label,
+                release_tag=release_tag,
+                version_code=gen_code,
+                repo_slug=args.repo,
+            )
+            next_code = max(next_code, gen_code)
+
+        all_summary = " / ".join(
+            f"ColorOS {g} ({bundled[g]['version']})" for g in sorted(bundled)
+        )
+        update_module_prop(
+            root / "module.prop",
+            f"{all_summary} ({now_utc.strftime('%Y-%m-%d')})",
             next_code,
             args.repo,
         )
         prepend_changelog(
             root / "CHANGELOG.md",
-            display_version,
+            release_title,
             release_tag,
-            next_code,
+            target_gens,
             changes,
             bundled,
             note=args.release_note,
@@ -1076,10 +1151,12 @@ def cmd_sync(args: argparse.Namespace) -> int:
         "changed": changed,
         "should_release": should_release,
         "module_id": module_id,
-        "display_version": display_version,
+        "target_gens": target_gens,
+        "target_gens_csv": ",".join(str(g) for g in target_gens),
+        "display_version": summary_label,
         "release_tag": release_tag,
         "version_code": next_code,
-        "release_title": build_release_title(bundled, now_utc),
+        "release_title": release_title,
         "changes": changes,
         "bundled": {str(g): bundled[g] for g in sorted(bundled)},
     }
@@ -1089,9 +1166,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
         notes = render_release_notes(
             repo_slug=args.repo,
             module_id=module_id,
-            display_version=display_version,
             release_tag=release_tag,
-            version_code=next_code,
+            target_gens=target_gens,
             changes=changes,
             bundled=bundled,
         )
@@ -1099,29 +1175,40 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     print(
         f"Sync summary: changed={changed}, should_release={should_release}, "
-        f"display='{display_version}', tag='{release_tag}', versionCode={next_code}"
+        f"target_gens={target_gens}, tag='{release_tag}', versionCode={next_code}"
     )
     return 0
 
 
 def cmd_finalize_notes(args: argparse.Namespace) -> int:
     report = json.loads(Path(args.report_json).read_text(encoding="utf-8"))
-    zip_path = Path(args.zip_path)
-    zip_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     bundled = {int(k): v for k, v in report["bundled"].items()}
+    target_gens = [int(g) for g in report["target_gens"]]
+    zip_dir = Path(args.zip_dir)
+    zip_infos: dict[int, dict[str, str | int]] = {}
+    for g in target_gens:
+        zname = build_zip_filename(report["module_id"], g, bundled[g]["version"])
+        zpath = zip_dir / zname
+        if not zpath.is_file():
+            raise FileNotFoundError(f"expected built ZIP not found: {zpath}")
+        raw = zpath.read_bytes()
+        zip_infos[g] = {
+            "name": zname,
+            "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
     notes = render_release_notes(
         repo_slug=args.repo,
         module_id=report["module_id"],
-        display_version=report["display_version"],
         release_tag=report["release_tag"],
-        version_code=int(report["version_code"]),
+        target_gens=target_gens,
         changes=report["changes"],
         bundled=bundled,
-        zip_name=zip_path.name,
-        zip_sha256=zip_sha,
+        zip_infos=zip_infos,
     )
     write_lf(Path(args.notes_out), notes)
-    print(f"Finalized release notes with ZIP SHA-256: {zip_sha}")
+    for g, zi in sorted(zip_infos.items()):
+        print(f"Finalized ColorOS {g} ZIP: {zi['name']} ({zi['size']} bytes, sha256={zi['sha256']})")
     return 0
 
 
@@ -1134,10 +1221,10 @@ def main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("--repo", default="hot-YUser/fix-signal-oneplus13-aosp", help="GitHub owner/repo")
     p_sync.add_argument("--archive-repo", default=ARCHIVE_REPO, help="Fallback archive GitHub repo")
     p_sync.add_argument("--pin-version", default="", help="Pin a specific PJZ110 version (e.g. 17.0.2.300)")
+    p_sync.add_argument("--target-gens", default="", help="Empty=changed only, 'all'=all bundled, or comma list e.g. '16,17'")
     p_sync.add_argument("--force-extract", action="store_true", help="Re-extract even if version matches")
-    p_sync.add_argument("--force-release", action="store_true", help="Bump metadata/changelog even if unchanged")
-    p_sync.add_argument("--no-meta-update", action="store_true", help="Only extract images, skip module.prop/update.json/CHANGELOG")
-    p_sync.add_argument("--release-note", default="", help="Optional note for CHANGELOG when force-releasing")
+    p_sync.add_argument("--no-meta-update", action="store_true", help="Only extract images, skip metadata updates")
+    p_sync.add_argument("--release-note", default="", help="Optional note recorded in CHANGELOG")
     p_sync.add_argument("--skip-catalog", action="store_true")
     p_sync.add_argument("--skip-oplus-api", action="store_true")
     p_sync.add_argument("--skip-archive", action="store_true")
@@ -1145,9 +1232,9 @@ def main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("--notes-out", default="", help="Write Markdown release notes to this path")
     p_sync.set_defaults(func=cmd_sync)
 
-    p_fin = sub.add_parser("finalize-notes", help="Inject built ZIP SHA-256 into release notes.")
+    p_fin = sub.add_parser("finalize-notes", help="Inject built per-generation ZIP SHA-256s into release notes.")
     p_fin.add_argument("--report-json", required=True)
-    p_fin.add_argument("--zip-path", required=True)
+    p_fin.add_argument("--zip-dir", required=True)
     p_fin.add_argument("--repo", default="hot-YUser/fix-signal-oneplus13-aosp")
     p_fin.add_argument("--notes-out", required=True)
     p_fin.set_defaults(func=cmd_finalize_notes)

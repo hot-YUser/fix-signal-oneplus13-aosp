@@ -25,43 +25,40 @@ This module captures the live SELinux contexts of both the original block device
 
 ---
 
-## Vendor-Aware Multi-Generation Selection
+## Per-Generation Packaging & Choosing the Right ZIP
 
-Android 17 (SDK 37) AOSP builds (such as Evolution X 12.5 and LineageOS 24.0) report `ro.build.version.sdk=37` while still shipping OxygenOS 16 vendor blobs and modem firmware (`ro.vendor.build.fingerprint` contains `:16/`). Selecting strictly by SDK would mount a ColorOS 17 image against an OOS 16 modem.
+Each ColorOS generation is packaged into its own standalone ZIP (~800 KB, containing only that generation's `oplusstanvbk.img`) with an independent OTA feed (`updates/<gen>.json`). Root managers track updates strictly within your chosen generation so ColorOS 17 updates are never pushed onto an OOS 16 vendor setup:
 
-`firmware.sh` re-evaluates on every boot (surviving ROM updates and OTAs) in this priority order:
+| System / Vendor Base | Download ZIP |
+| --- | --- |
+| **OxygenOS 15** or AOSP ROM on OOS 15 vendor | `fix-signal-oneplus13-aosp-ColorOS15-<fw-version>.zip` |
+| **OxygenOS 16**, **Evolution X 12.5**, **LineageOS 24.0** (Android 17 / SDK 37 system running on OOS 16 vendor) | `fix-signal-oneplus13-aosp-ColorOS16-<fw-version>.zip` |
+| **OxygenOS 17** or AOSP ROM upgraded to OOS 17 vendor | `fix-signal-oneplus13-aosp-ColorOS17-<fw-version>.zip` |
 
-1. **Manual override** (optional): `${MODDIR}/firmware_gen` or `/data/adb/fix-signal-oneplus13-aosp.gen` (e.g., `16` or `17`).
-2. **Vendor / ODM fingerprint**: Parses authentic OnePlus/OPPO generation from `ro.vendor.build.fingerprint` and `ro.odm.build.fingerprint` (immune to PlayIntegrityFix system fingerprint spoofing; ignores synthetic strings like `OnePlus/lineage_dodge`).
-3. **Stock OPLUS props**: `ro.oplus.version.my_product` / `ro.rom.version`.
-4. **SDK fallback**: `ro.build.version.sdk - 20` (`35→15`, `36→16`, `37→17`).
-
-Every bundled image is verified against both exact byte size and `SHA-256` from `nvbk/<gen>/firmware.prop` before mounting.
+During installation, `customize.sh` reads `ro.vendor.build.fingerprint` / `ro.odm.build.fingerprint` (immune to PlayIntegrityFix system spoofing) to cross-check your choice and warns if the detected vendor generation differs, without blocking manual selection. Every image is verified against both exact byte size and `SHA-256` from `nvbk/<gen>/firmware.prop` before mounting.
 
 ---
 
 ## Installation & Usage
 
 1. Disable or remove any legacy `fix-signal-oneplus13` module first (the installer also blocks active conflicts to prevent loop-device races).
-2. Download the latest `fix-signal-oneplus13-aosp-<bundled-coloros-versions>-<timestamp>.zip` from [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases).
+2. Download the matching `fix-signal-oneplus13-aosp-ColorOS<gen>-<fw-version>.zip` from [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases).
 3. Flash via BakaSU / KernelSU / KernelSU-Next / SukiSU-Nova / Magisk / APatch and reboot.
 4. Tap the module's **Action** button in your root manager anytime for a safe read-only diagnostic view (detected generation, active image, symlink target, SELinux contexts, `rmt_storage` fd status, and `post-fs-data.log`).
-5. Optional manual generation pin:
-   ```sh
-   echo 16 > /data/adb/fix-signal-oneplus13-aosp.gen
-   ```
+5. When upgrading your vendor base later (e.g., OOS 16 vendor -> OOS 17 vendor), flash the new generation's ZIP directly over the existing module (same module `id`).
 
 > **Hardware guard**: Strictly for OnePlus 13 CN (`ro.boot.prjname=23821`). Global `CPH2653` / `CPH2655` hardware is rejected at both install and boot time.
 
 ---
 
-## Automated Firmware Tracking & CI
+## Automated Incremental Tracking & CI
 
 `.github/workflows/sync_and_release.yml` runs every 6 hours (plus `workflow_dispatch` and `repository_dispatch: upstream-updated`):
 
 1. **Multi-source discovery**: Merges official `PJZ110` candidates from `roms.danielspringer.at`, the official OPLUS CN OTA v2 API, and `stmtc233/oneplus_archive` across ColorOS 15, 16, 17, and future major generations.
 2. **HTTP Range extraction & cryptographic verification**: Fetches only ~1.1 MB (`oplusstanvbk`) from ~9 GB official OTA packages over HTTP Range and verifies each image against `payload.bin`'s protobuf `new_partition_info.hash` (SHA-256) plus 4096-byte alignment. Ephemeral CDN URLs are never logged or stored.
-3. **Pre-release gate**: Enforces `shellcheck -x -s sh`, offline Python unit tests, CRLF checks, and `build.sh` packaging before committing, tagging (UTC annotated tag), updating `update.json` / `CHANGELOG.md`, and publishing a GitHub Release.
+3. **Incremental per-generation releases**: Scheduled runs rebuild and publish **only the generation(s) that actually changed upstream** (e.g., tag `ColorOS17-17.0.3.400-YYYYMMDD-HHMM` containing only `fix-signal-oneplus13-aosp-ColorOS17-17.0.3.400.zip` and updating only `updates/17.json`), leaving unchanged generations untouched.
+4. **Pre-release gate**: Enforces `shellcheck -x -s sh`, offline Python unit tests, CRLF checks, and `build.sh` per-generation packaging before committing, tagging (UTC annotated tag), updating `updates/<gen>.json` / `CHANGELOG.md`, and publishing a GitHub Release.
 
 ---
 

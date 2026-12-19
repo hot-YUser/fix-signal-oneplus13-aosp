@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -306,19 +307,90 @@ class ModuleShellTests(unittest.TestCase):
         self.assertIn("Unsupported hardware prjname", (self.module / "post-fs-data.log").read_text())
         self.assertFalse((block_root / "sdf9_mod").exists())
 
+    def test_single_gen_package_installs_matching_and_warns_on_mismatch(self):
+        # Simulate an official standalone ColorOS 16 ZIP (only nvbk/16 bundled).
+        for gen_dir in list((self.module / "nvbk").iterdir()):
+            if gen_dir.is_dir() and gen_dir.name != "16":
+                shutil.rmtree(gen_dir)
+
+        res_match = self.run_sh(
+            '. "$MODPATH/customize.sh"',
+            TEST_SDK="37",
+            TEST_VENDOR_FP="OnePlus/CPH2653EEA/OP5D55L1:16/BP2A.250605.015/V.R4T3:user/release-keys",
+        )
+        self.assertEqual(res_match.returncode, 0, res_match.stdout + res_match.stderr)
+        self.assertIn("Detected generation: ColorOS 16", res_match.stdout)
+        self.assertNotIn("Notice: detected ColorOS", res_match.stdout)
+
+        res_mismatch = self.run_sh(
+            '. "$MODPATH/customize.sh"',
+            TEST_SDK="37",
+            TEST_VENDOR_FP="OnePlus/CPH2653EEA/OP5D55L1:17/CP2A.260605.016/V.R5:user/release-keys",
+        )
+        self.assertEqual(res_mismatch.returncode, 0, res_mismatch.stdout + res_mismatch.stderr)
+        self.assertIn("Notice: detected ColorOS 17", res_mismatch.stdout)
+        self.assertIn("proceeding with this package's ColorOS 16", res_mismatch.stdout)
+
+    def test_single_gen_boot_mounts_bundled_image_when_detected_differs(self):
+        for gen_dir in list((self.module / "nvbk").iterdir()):
+            if gen_dir.is_dir() and gen_dir.name != "16":
+                shutil.rmtree(gen_dir)
+        aosp_ctx = "u:object_r:vendor_modem_efs_partition_device:s0"
+        mock_env, block_root, nvbk_link, chcon_log = self._setup_mock_dev_tree(aosp_ctx)
+        res = self.run_sh(
+            '. "$0"',
+            "./module/post-fs-data.sh",
+            TEST_SDK="37",
+            TEST_VENDOR_FP="OnePlus/CPH2653EEA/OP5D55L1:17/CP2A.260605.016/V.R5:user/release-keys",
+            **mock_env,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log = (self.module / "post-fs-data.log").read_text()
+        self.assertIn("Generation: ColorOS 16 (package pinned; detected=17", log)
+        expected_dev = block_root / "sdf9_mod"
+        self.assertEqual(nvbk_link.resolve(), expected_dev.resolve())
+        self.assertEqual(
+            expected_dev.read_bytes(),
+            (self.module / "nvbk/16/oplusstanvbk.img").read_bytes(),
+        )
+        chcon_calls = chcon_log.read_text().splitlines()
+        self.assertIn(f"-v {aosp_ctx}", chcon_calls[0])
+
     def test_metadata_consistency(self):
-        update = json.loads((ROOT / "update.json").read_text(encoding="utf-8"))
+        self.assertFalse((ROOT / "update.json").exists(), "legacy root update.json should be removed")
         props = dict(
             line.split("=", 1)
             for line in (ROOT / "module.prop").read_text(encoding="utf-8").splitlines()
             if "=" in line
         )
-        self.assertEqual(update["version"], props["version"])
-        self.assertEqual(update["versionCode"], int(props["versionCode"]))
-        self.assertTrue(props["updateJson"].endswith("/update.json"))
-        self.assertIn(props["id"], update["zipUrl"])
+        root_code = int(props["versionCode"])
+        self.assertGreater(root_code, 0)
+        self.assertTrue(props["updateJson"].endswith("/updates/"))
 
-    def test_build_sh_accepts_relative_output_dir(self):
+        bundled_gens = sorted(
+            p.name for p in (ROOT / "nvbk").iterdir() if p.is_dir() and p.name.isdigit()
+        )
+        self.assertTrue(bundled_gens)
+        for gen in bundled_gens:
+            fw_props = dict(
+                line.split("=", 1)
+                for line in (ROOT / "nvbk" / gen / "firmware.prop")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if "=" in line
+            )
+            feed_path = ROOT / "updates" / f"{gen}.json"
+            self.assertTrue(feed_path.is_file(), f"missing per-generation feed {feed_path}")
+            feed = json.loads(feed_path.read_text(encoding="utf-8"))
+            self.assertIn(f"ColorOS {gen}", feed["version"])
+            self.assertIn(fw_props["version"], feed["version"])
+            self.assertGreater(feed["versionCode"], 0)
+            self.assertLessEqual(feed["versionCode"], root_code)
+            expected_zip = f"{props['id']}-ColorOS{gen}-{fw_props['version']}.zip"
+            self.assertTrue(feed["zipUrl"].endswith(f"/{expected_zip}"), feed["zipUrl"])
+            self.assertTrue(feed["changelog"].endswith("/CHANGELOG.md"))
+
+    def test_build_sh_per_generation_zips_and_gen_filter(self):
         rel_out = "rel_dist"
         res = subprocess.run(
             [SHELL, str(ROOT / "build.sh"), rel_out],
@@ -328,9 +400,47 @@ class ModuleShellTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        zips = list((self.work / rel_out).glob("*.zip"))
-        self.assertEqual(len(zips), 1, f"expected 1 built zip in {self.work / rel_out}: {zips}")
-        self.assertGreater(zips[0].stat().st_size, 1_000_000)
+        bundled_gens = sorted(
+            p.name for p in (ROOT / "nvbk").iterdir() if p.is_dir() and p.name.isdigit()
+        )
+        zips = sorted((self.work / rel_out).glob("*.zip"))
+        self.assertEqual(len(zips), len(bundled_gens), f"expected {len(bundled_gens)} zips: {zips}")
+
+        for gen in bundled_gens:
+            matching = [z for z in zips if f"-ColorOS{gen}-" in z.name]
+            self.assertEqual(len(matching), 1, f"missing ZIP for ColorOS {gen}: {zips}")
+            zpath = matching[0]
+            self.assertGreater(zpath.stat().st_size, 400_000)
+            with zipfile.ZipFile(zpath) as zf:
+                names = set(zf.namelist())
+                self.assertIn(f"nvbk/{gen}/oplusstanvbk.img", names)
+                self.assertIn(f"nvbk/{gen}/firmware.prop", names)
+                for other in bundled_gens:
+                    if other != gen:
+                        self.assertNotIn(f"nvbk/{other}/oplusstanvbk.img", names)
+                mod_prop = dict(
+                    line.split("=", 1)
+                    for line in zf.read("module.prop").decode("utf-8").splitlines()
+                    if "=" in line
+                )
+                feed = json.loads((ROOT / "updates" / f"{gen}.json").read_text(encoding="utf-8"))
+                self.assertIn(f"ColorOS {gen}", mod_prop["name"])
+                self.assertEqual(mod_prop["version"], feed["version"])
+                self.assertEqual(int(mod_prop["versionCode"]), feed["versionCode"])
+                self.assertTrue(mod_prop["updateJson"].endswith(f"/updates/{gen}.json"))
+
+        rel_single = "rel_single"
+        res_single = subprocess.run(
+            [SHELL, str(ROOT / "build.sh"), rel_single, "--gen", "16"],
+            cwd=self.work,
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(res_single.returncode, 0, res_single.stdout + res_single.stderr)
+        single_zips = list((self.work / rel_single).glob("*.zip"))
+        self.assertEqual(len(single_zips), 1, single_zips)
+        self.assertIn("-ColorOS16-", single_zips[0].name)
 
 
 if __name__ == "__main__":

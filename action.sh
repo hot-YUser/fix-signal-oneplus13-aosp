@@ -12,8 +12,12 @@ echo "slot    : $(fso_trim "$(fso_getprop ro.boot.slot_suffix)")"
 echo "SDK     : $(fso_trim "$(fso_getprop ro.build.version.sdk)")"
 echo "vendor  : $(fso_trim "$(fso_getprop ro.vendor.build.fingerprint)")"
 
-if detect_firmware_gen "$MODDIR" && load_firmware_meta "$DETECT_GEN" "$MODDIR"; then
-  echo "active  : ColorOS ${IMAGE_GEN} -> ${IMAGE_FIRMWARE} (via ${DETECT_SOURCE})"
+if resolve_active_gen "$MODDIR" && load_firmware_meta "$ACTIVE_GEN" "$MODDIR"; then
+  if [ "$ACTIVE_MISMATCH" = "1" ]; then
+    echo "active  : ColorOS ${IMAGE_GEN} -> ${IMAGE_FIRMWARE} (package pinned; detected ${DETECT_GEN} via ${DETECT_SOURCE})"
+  else
+    echo "active  : ColorOS ${IMAGE_GEN} -> ${IMAGE_FIRMWARE} (via ${DETECT_SOURCE})"
+  fi
 else
   echo "active  : detection/metadata failed"
 fi

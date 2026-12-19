@@ -26,27 +26,32 @@ for gen in $BUNDLED_GENS; do
     abort "! $VERIFY_ERROR"
   fi
   if [ -z "$RETAINED_SUMMARY" ]; then
-    RETAINED_SUMMARY="${gen} (${IMAGE_FIRMWARE})"
+    RETAINED_SUMMARY="ColorOS ${gen} (${IMAGE_FIRMWARE})"
   else
-    RETAINED_SUMMARY="${RETAINED_SUMMARY}, ${gen} (${IMAGE_FIRMWARE})"
+    RETAINED_SUMMARY="${RETAINED_SUMMARY}, ColorOS ${gen} (${IMAGE_FIRMWARE})"
   fi
 done
 
-if ! detect_firmware_gen "$MODPATH"; then
+if ! resolve_active_gen "$MODPATH"; then
   ui_print "! Unable to determine vendor/OS ColorOS generation."
   ui_print "! Detected SDK: ${DETECT_SDK:-unknown}"
   abort "> Aborting..."
 fi
 
-if ! verify_firmware_image "$DETECT_GEN" "$MODPATH"; then
-  ui_print "! Detected ColorOS/vendor generation ${DETECT_GEN} (via ${DETECT_SOURCE}, SDK ${DETECT_SDK:-unknown}),"
+if ! verify_firmware_image "$ACTIVE_GEN" "$MODPATH"; then
+  ui_print "! Detected ColorOS/vendor generation ${ACTIVE_GEN} (via ${DETECT_SOURCE}, SDK ${DETECT_SDK:-unknown}),"
   ui_print "! which is not bundled in this package (bundled: ${RETAINED_SUMMARY})."
-  ui_print "! To force a bundled generation manually, write e.g. '16' or '17' to:"
+  ui_print "! Download the matching ColorOS ${ACTIVE_GEN} ZIP, or override via:"
   ui_print "!   /data/adb/fix-signal-oneplus13-aosp.gen"
   abort "> Aborting..."
 fi
 
 ui_print "- Device verified: OnePlus 13 CN (prjname 23821)"
-ui_print "- Detected generation: ColorOS ${IMAGE_GEN} (via ${DETECT_SOURCE}, SDK ${DETECT_SDK:-unknown})"
+if [ "$ACTIVE_MISMATCH" = "1" ]; then
+  ui_print "! Notice: detected ColorOS ${DETECT_GEN} (via ${DETECT_SOURCE}, SDK ${DETECT_SDK:-unknown}),"
+  ui_print "! proceeding with this package's ColorOS ${IMAGE_GEN} (${IMAGE_FIRMWARE})."
+else
+  ui_print "- Detected generation: ColorOS ${IMAGE_GEN} (via ${DETECT_SOURCE}, SDK ${DETECT_SDK:-unknown})"
+fi
 ui_print "- Active PJZ110 image: ${IMAGE_FIRMWARE}"
-ui_print "- Bundled generations retained for OTA/ROM switching: ${RETAINED_SUMMARY}"
+ui_print "- Bundled package content: ${RETAINED_SUMMARY}"

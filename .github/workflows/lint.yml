@@ -20,19 +20,21 @@ jobs:
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tests -v
 
-      - name: Smoke-build module ZIP
+      - name: Smoke-build per-generation module ZIPs
         run: |
           set -euo pipefail
-          ZIP=$(sh ./build.sh dist)
-          test -f "$ZIP"
-          unzip -l "$ZIP"
+          sh ./build.sh dist
+          ls -la dist/*.zip
+          for z in dist/*.zip; do
+            unzip -l "$z"
+          done
 
       - name: Reject CRLF in shipped text files
         run: |
           set -euo pipefail
           bad=$(grep -rlU $'\r' \
             action.sh customize.sh firmware.sh post-fs-data.sh system.prop module.prop \
-            META-INF nvbk/*/firmware.prop || true)
+            META-INF nvbk/*/firmware.prop updates/*.json || true)
           if [ -n "$bad" ]; then
             echo "::error::CRLF line endings would break these files on Android:"
             echo "$bad"

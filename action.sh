@@ -30,9 +30,15 @@ fi
 
 RMT_PID=$(pidof rmt_storage 2>/dev/null || true)
 if [ -n "$RMT_PID" ]; then
-  RMT_OPEN=$(ls -l "/proc/${RMT_PID}/fd" 2>/dev/null | grep -E 'sdf[0-9]+_mod' || true)
+  RMT_OPEN=""
+  for _fd in "/proc/${RMT_PID}/fd"/*; do
+    _fd_target=$(readlink "$_fd" 2>/dev/null || true)
+    case "$_fd_target" in
+      */sdf*_mod) RMT_OPEN="$_fd_target"; break ;;
+    esac
+  done
   if [ -n "$RMT_OPEN" ]; then
-    echo "rmt_st  : OK (rmt_storage pid ${RMT_PID} opened *_mod)"
+    echo "rmt_st  : OK (rmt_storage pid ${RMT_PID} opened ${RMT_OPEN})"
   else
     echo "rmt_st  : running (pid ${RMT_PID}), no *_mod fd visible"
   fi

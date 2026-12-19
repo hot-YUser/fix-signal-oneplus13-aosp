@@ -68,6 +68,8 @@ read_selinux_ctx() {
     u:*:*) printf '%s\n' "$_ctx"; return 0 ;;
   esac
 
+  # Android toybox find has no SELinux -Z output; ls -dZ is the standard fallback.
+  # shellcheck disable=SC2012
   if [ -n "${FSO_LS_BIN:-}" ]; then
     _ctx=$("$FSO_LS_BIN" -dZ "$_target" 2>/dev/null | awk '{print $1}')
   elif [ -x /system/bin/ls ]; then

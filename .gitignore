@@ -1,0 +1,8 @@
+dist/
+work/
+__pycache__/
+*.pyc
+*.log
+*.log.1
+nvbk/mounted
+nvbk/mounted.tmp

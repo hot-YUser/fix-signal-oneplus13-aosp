@@ -1,0 +1,51 @@
+name: Lint & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: ShellCheck, Tests & Package Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Module scripts run under Android's sh (mksh/ash), not bash.
+      - name: Run ShellCheck (POSIX sh)
+        run: shellcheck -x -s sh build.sh customize.sh firmware.sh post-fs-data.sh action.sh
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Smoke-build module ZIP
+        run: |
+          set -euo pipefail
+          ZIP=$(sh ./build.sh dist)
+          test -f "$ZIP"
+          unzip -l "$ZIP"
+
+      - name: Reject CRLF in shipped text files
+        run: |
+          set -euo pipefail
+          bad=$(grep -rlU $'\r' \
+            action.sh customize.sh firmware.sh post-fs-data.sh system.prop module.prop \
+            META-INF nvbk/*/firmware.prop || true)
+          if [ -n "$bad" ]; then
+            echo "::error::CRLF line endings would break these files on Android:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Ensure executable scripts keep mode 100755
+        run: |
+          set -euo pipefail
+          for f in build.sh .github/scripts/sync_firmware.py; do
+            mode=$(git ls-files -s "$f" | awk '{print $1}')
+            if [ "$mode" != "100755" ]; then
+              echo "::error::${f} has git mode ${mode}, expected 100755"
+              exit 1
+            fi
+          done

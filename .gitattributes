@@ -1,0 +1,13 @@
+# Force LF on all text files shipped to Android or executed on Linux runners.
+* text=auto eol=lf
+*.sh text eol=lf
+*.prop text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+META-INF/com/google/android/* text eol=lf
+*.img binary
+*.zip binary

@@ -1,7 +1,7 @@
-id=fix-signal-oneplus13
-name=Fixes for OnePlus 13
-version=v4.1
-versionCode=401
-author=Fly
-description=Fix signal for OnePlus 13 CN on OxygenOS 16. **To fix bootloop on OxygenOS 15, press "Action" below before you click the "Reboot" after finishing OTA System Update.**
-updateJson=https://raw.githubusercontent.com/K58/fix-signal-oneplus13/main/update.json
+id=fix-signal-oneplus13-aosp
+name=Fix Signal for OnePlus 13 (AOSP & OOS)
+version=17.0.2.300
+versionCode=170002300
+author=hot-YUser (based on K58 & rapperskull)
+description=Signal fix for OnePlus 13 CN (PJZ110) on AOSP (LineageOS / Evolution X / crDroid) & OxygenOS 15/16/17 with dynamic SELinux context and automatic vendor generation detection.
+updateJson=https://raw.githubusercontent.com/hot-YUser/fix-signal-oneplus13-aosp/main/update.json

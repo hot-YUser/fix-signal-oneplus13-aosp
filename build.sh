@@ -2,27 +2,26 @@
 # Builds the flashable Magisk / KernelSU / BakaSU / APatch module ZIP.
 # Shared between local development and GitHub Actions so local and CI artifacts match.
 #
-# Usage: ./build.sh [output-dir]
+# Usage: ./build.sh [output-dir] [release-tag]
 set -eu
 
 SRCDIR="$(cd "$(dirname "$0")" && pwd)"
 OUTDIR_RAW="${1:-$SRCDIR/dist}"
+RELEASE_TAG="${2:-}"
 mkdir -p "$OUTDIR_RAW"
 OUTDIR="$(cd "$OUTDIR_RAW" && pwd)"
 STAGE="$OUTDIR/stage"
 
 ID=$(sed -n 's/^id=//p' "$SRCDIR/module.prop" | head -n 1 | tr -d '\r\n')
-VERSION=$(sed -n 's/^version=//p' "$SRCDIR/module.prop" | head -n 1 | tr -d '\r\n')
-if [ -z "$ID" ] || [ -z "$VERSION" ]; then
-  echo "ERROR: module.prop is missing id or version" >&2
+if [ -z "$ID" ]; then
+  echo "ERROR: module.prop is missing id" >&2
   exit 1
 fi
-ZIP="$OUTDIR/${ID}-${VERSION}.zip"
 
 PAYLOAD_DIRS="META-INF nvbk"
 PAYLOAD_FILES="action.sh customize.sh firmware.sh module.prop post-fs-data.sh system.prop LICENSE README.md"
 
-rm -rf "$STAGE" "$ZIP"
+rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
 for d in $PAYLOAD_DIRS; do cp -r "$SRCDIR/$d" "$STAGE/"; done
@@ -50,19 +49,32 @@ if [ -n "$BAD_CRLF" ]; then
   exit 1
 fi
 
-# Validate every bundled firmware generation via the exact runtime verifier.
+# Validate every bundled firmware generation via the exact runtime verifier
+# and collect the bundled firmware versions for the archive filename.
 # shellcheck source=firmware.sh
 . "$SRCDIR/firmware.sh"
 GENS=$(list_bundled_gens "$STAGE") || {
   echo "ERROR: no bundled firmware generations under nvbk/" >&2
   exit 1
 }
+BUNDLED_TAG=""
 for gen in $GENS; do
   if ! verify_firmware_image "$gen" "$STAGE"; then
     echo "ERROR: $VERIFY_ERROR" >&2
     exit 1
   fi
+  if [ -z "$BUNDLED_TAG" ]; then
+    BUNDLED_TAG="$IMAGE_FIRMWARE"
+  else
+    BUNDLED_TAG="${BUNDLED_TAG}-${IMAGE_FIRMWARE}"
+  fi
 done
+
+if [ -z "$RELEASE_TAG" ]; then
+  RELEASE_TAG="$BUNDLED_TAG"
+fi
+ZIP="$OUTDIR/${ID}-${RELEASE_TAG}.zip"
+rm -f "$ZIP"
 
 if command -v zip >/dev/null 2>&1; then
   ( cd "$STAGE" && zip -qr "$ZIP" . )

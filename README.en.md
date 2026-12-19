@@ -43,7 +43,7 @@ Every bundled image is verified against both exact byte size and `SHA-256` from 
 ## Installation & Usage
 
 1. Disable or remove any legacy `fix-signal-oneplus13` module first (the installer also blocks active conflicts to prevent loop-device races).
-2. Download the latest `fix-signal-oneplus13-aosp-<version>.zip` from [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases).
+2. Download the latest `fix-signal-oneplus13-aosp-<bundled-coloros-versions>-<timestamp>.zip` from [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases).
 3. Flash via BakaSU / KernelSU / KernelSU-Next / SukiSU-Nova / Magisk / APatch and reboot.
 4. Tap the module's **Action** button in your root manager anytime for a safe read-only diagnostic view (detected generation, active image, symlink target, SELinux contexts, `rmt_storage` fd status, and `post-fs-data.log`).
 5. Optional manual generation pin:

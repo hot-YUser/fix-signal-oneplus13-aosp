@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -39,46 +40,37 @@ def _pb_bytes(field_no: int, data: bytes) -> bytes:
 
 
 class SyncFirmwareTests(unittest.TestCase):
-    def test_parse_fw_tuple_and_code(self):
+    def test_parse_fw_tuple(self):
         self.assertEqual(sf.parse_fw_tuple("PJZ110_17.0.2.300(CN01)"), (17, 0, 2, 300))
         self.assertEqual(sf.parse_fw_tuple("16.0.10.501"), (16, 0, 10, 501))
         self.assertIsNone(sf.parse_fw_tuple("CPH2653_16.0.10.600(EX01)"))
-        self.assertEqual(sf.version_to_code((17, 0, 2, 300)), 170002300)
-        self.assertEqual(sf.version_to_code((16, 0, 10, 501)), 160010501)
 
-    def test_compute_next_module_version_monotonic(self):
-        # Initial untagged release keeps exact base version
-        v, c = sf.compute_next_module_version(
-            highest_fw=(17, 0, 2, 300),
-            current_version="17.0.2.300",
-            current_code=170002300,
-            changed=False,
-            force_bump=True,
-            existing_tags=set(),
+    def test_direct_release_labels_and_monotonic_timestamp_code(self):
+        bundled = {
+            15: {"version": "15.0.0.861"},
+            16: {"version": "16.0.10.501"},
+            17: {"version": "17.0.2.300"},
+        }
+        now = datetime.datetime(2026, 12, 19, 20, 25, 33, tzinfo=datetime.timezone.utc)
+        self.assertEqual(
+            sf.build_display_label(bundled, now),
+            "ColorOS 15.0.0.861 / 16.0.10.501 / 17.0.2.300 (2026-12-19)",
         )
-        self.assertEqual((v, c), ("17.0.2.300", 170002300))
+        self.assertEqual(
+            sf.build_release_title(bundled, now),
+            "OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS 15.0.0.861 / 16.0.10.501 / 17.0.2.300 · 2026-12-19",
+        )
+        tag = sf.build_release_tag(bundled, now, existing_tags=set())
+        self.assertEqual(tag, "15.0.0.861-16.0.10.501-17.0.2.300-20261219-2025")
+        # Same-minute rebuild appends seconds so tags never collide
+        tag2 = sf.build_release_tag(bundled, now, existing_tags={tag})
+        self.assertEqual(tag2, "15.0.0.861-16.0.10.501-17.0.2.300-20261219-202533")
 
-        # Lower-gen update while 17.0.2.300 is already tagged -> -r2 & monotonic versionCode
-        v2, c2 = sf.compute_next_module_version(
-            highest_fw=(17, 0, 2, 300),
-            current_version="17.0.2.300",
-            current_code=170002300,
-            changed=True,
-            force_bump=False,
-            existing_tags={"17.0.2.300"},
-        )
-        self.assertEqual((v2, c2), ("17.0.2.300-r2", 170002301))
-
-        # New higher firmware resets revision suffix cleanly
-        v3, c3 = sf.compute_next_module_version(
-            highest_fw=(17, 0, 3, 401),
-            current_version="17.0.2.300-r2",
-            current_code=170002301,
-            changed=True,
-            force_bump=False,
-            existing_tags={"17.0.2.300", "17.0.2.300-r2"},
-        )
-        self.assertEqual((v3, c3), ("17.0.3.401", 170003401))
+        code1 = sf.compute_timestamp_version_code(0, now)
+        self.assertEqual(code1, 261219200)
+        code2 = sf.compute_timestamp_version_code(code1, now)
+        self.assertEqual(code2, 261219201)
+        self.assertLess(code2, 2_147_483_647)
 
     def test_merge_candidates_prefers_highest_semver_and_priority(self):
         cands = [
@@ -110,9 +102,9 @@ class SyncFirmwareTests(unittest.TestCase):
         sf.validate_image_size(1110016)
         sf.validate_image_size(1114112)
         with self.assertRaises(RuntimeError):
-            sf.validate_image_size(1110015)  # not 4096-aligned
+            sf.validate_image_size(1110015)
         with self.assertRaises(RuntimeError):
-            sf.validate_image_size(4096)  # too small
+            sf.validate_image_size(4096)
         self.assertEqual(
             sf.redact("failed https://secret.example/foo?token=123 here"),
             "failed <redacted-url> here",

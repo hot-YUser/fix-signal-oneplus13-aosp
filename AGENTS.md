@@ -18,7 +18,7 @@
 
 1. 絕不把臨時 CDN 網址、個人裝置序號、IMEI、ICCID 或私人伺服器資訊寫入倉庫、日誌或 Release Notes。
 2. 所有 shipped shell／prop／META-INF 文字檔維持嚴格 LF 換行；`build.sh` 與 `.github/scripts/sync_firmware.py` 在 git 中維持 `100755` 權限。
-3. 絕不在 `shellcheck` 或 `unittest` 失敗時發布 Release；`versionCode` 必須嚴格單調遞增（不得因較低代數 ColorOS 更新而倒退）。
+3. 絕不在 `shellcheck` 或 `unittest` 失敗時發布 Release；不自訂模組版本號，Tag／Release 標題／ZIP 檔名直接列出全部內建 ColorOS 韌體版本與 UTC 時間戳（`versionCode` 採單調遞增 UTC 時間碼 `YYMMDDHH*10` 供 Root 管理器偵測更新）。
 4. 除非使用者明確要求刷機，不動任何 Android 實機。
 
 ## 常見任務路由

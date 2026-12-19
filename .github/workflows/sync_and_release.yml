@@ -84,7 +84,8 @@ jobs:
           {
             echo "SHOULD_RELEASE=$(jq -r '.should_release' work/sync_report.json)"
             echo "CHANGED=$(jq -r '.changed' work/sync_report.json)"
-            echo "VERSION=$(jq -r '.version' work/sync_report.json)"
+            echo "DISPLAY_VERSION=$(jq -r '.display_version' work/sync_report.json)"
+            echo "RELEASE_TAG=$(jq -r '.release_tag' work/sync_report.json)"
             echo "VERSION_CODE=$(jq -r '.version_code' work/sync_report.json)"
             echo "RELEASE_TITLE=$(jq -r '.release_title' work/sync_report.json)"
           } >> "$GITHUB_ENV"
@@ -95,7 +96,7 @@ jobs:
           {
             echo "### No upstream firmware updates detected"
             echo ""
-            echo "All tracked ColorOS generations are already up to date at module version \`${VERSION}\` (\`versionCode=${VERSION_CODE}\`)."
+            echo "All tracked ColorOS generations are already up to date (\`${DISPLAY_VERSION}\`, \`versionCode=${VERSION_CODE}\`)."
             echo ""
             echo "| ColorOS | Version | OTA | SHA-256 |"
             echo "| --- | --- | --- | --- |"
@@ -108,7 +109,7 @@ jobs:
           set -euo pipefail
           shellcheck -x -s sh build.sh customize.sh firmware.sh post-fs-data.sh action.sh
           python3 -m unittest discover -s tests -v
-          ZIP=$(sh ./build.sh dist)
+          ZIP=$(sh ./build.sh dist "${RELEASE_TAG}")
           test -f "$ZIP"
           unzip -l "$ZIP"
           echo "ZIP_PATH=${ZIP}" >> "$GITHUB_ENV"
@@ -122,7 +123,7 @@ jobs:
         if: env.SHOULD_RELEASE == 'true' && env.DRY_RUN == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: dry-run-${{ env.VERSION }}
+          name: dry-run-${{ env.RELEASE_TAG }}
           path: |
             ${{ env.ZIP_PATH }}
             work/release_notes.md
@@ -137,30 +138,30 @@ jobs:
 
           git add nvbk module.prop update.json CHANGELOG.md
           if ! git diff --cached --quiet; then
-            git commit -m "chore(nvbk): 同步 PJZ110 韌體並更新模組至 ${VERSION}"
+            git commit -m "chore(nvbk): 同步 PJZ110 韌體（${DISPLAY_VERSION}）"
             git push origin HEAD:main
           fi
 
           NOW_UTC=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          if ! git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             GIT_COMMITTER_DATE="${NOW_UTC}" GIT_AUTHOR_DATE="${NOW_UTC}" \
-              git tag -a "${VERSION}" -m "${RELEASE_TITLE}"
-            git push origin "refs/tags/${VERSION}"
+              git tag -a "${RELEASE_TAG}" -m "${RELEASE_TITLE}"
+            git push origin "refs/tags/${RELEASE_TAG}"
           fi
 
-          if gh release view "${VERSION}" >/dev/null 2>&1; then
-            gh release edit "${VERSION}" \
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release edit "${RELEASE_TAG}" \
               --title "${RELEASE_TITLE}" \
               --notes-file work/release_notes.md
-            gh release upload "${VERSION}" "${ZIP_PATH}" --clobber
+            gh release upload "${RELEASE_TAG}" "${ZIP_PATH}" --clobber
           else
-            gh release create "${VERSION}" "${ZIP_PATH}" \
+            gh release create "${RELEASE_TAG}" "${ZIP_PATH}" \
               --title "${RELEASE_TITLE}" \
               --notes-file work/release_notes.md
           fi
 
           {
-            echo "### Published Release \`${VERSION}\`"
+            echo "### Published Release \`${RELEASE_TAG}\`"
             echo ""
             cat work/release_notes.md
           } >> "$GITHUB_STEP_SUMMARY"

@@ -73,7 +73,6 @@ HTTP_PROFILES = [
 
 VER_RE = re.compile(r"^PJZ110_(\d+)\.(\d+)\.(\d+)\.(\d+)(?:\([^)]*\))?")
 RAW_VER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$")
-REV_VER_RE = re.compile(r"^(\d+\.\d+\.\d+\.\d+)(?:-r(\d+))?$")
 URL_REDACT_RE = re.compile(r"https?://\S+")
 
 
@@ -94,48 +93,36 @@ def fw_version_str(fw_tuple: tuple[int, int, int, int]) -> str:
     return ".".join(str(x) for x in fw_tuple)
 
 
-def version_to_code(fw_tuple: tuple[int, int, int, int]) -> int:
-    major, minor, patch, build = fw_tuple
-    return major * 10_000_000 + minor * 100_000 + patch * 1_000 + build
+def build_display_label(
+    bundled: dict[int, dict[str, str]],
+    now_utc: datetime.datetime,
+) -> str:
+    versions = " / ".join(bundled[g]["version"] for g in sorted(bundled))
+    return f"ColorOS {versions} ({now_utc.strftime('%Y-%m-%d')})"
 
 
-def compute_next_module_version(
-    highest_fw: tuple[int, int, int, int],
-    current_version: str,
-    current_code: int,
-    changed: bool,
-    force_bump: bool,
+def build_release_tag(
+    bundled: dict[int, dict[str, str]],
+    now_utc: datetime.datetime,
     existing_tags: set[str] | None = None,
-) -> tuple[str, int]:
-    base_str = fw_version_str(highest_fw)
-    base_code = version_to_code(highest_fw)
+) -> str:
     tags = existing_tags or set()
+    joined = "-".join(bundled[g]["version"] for g in sorted(bundled))
+    stamp = now_utc.strftime("%Y%m%d-%H%M")
+    candidate = f"{joined}-{stamp}"
+    if candidate not in tags:
+        return candidate
+    sec_stamp = now_utc.strftime("%Y%m%d-%H%M%S")
+    return f"{joined}-{sec_stamp}"
 
-    cur_base = ""
-    cur_rev = 1
-    m = REV_VER_RE.match(current_version.strip())
-    if m:
-        cur_base = m.group(1)
-        cur_rev = int(m.group(2)) if m.group(2) else 1
 
-    if not changed and not force_bump:
-        return current_version, current_code
-
-    cur_tuple = parse_fw_tuple(cur_base) if cur_base else None
-    if cur_tuple is None or highest_fw > cur_tuple:
-        next_ver = base_str
-        next_code = max(base_code, current_code + 1)
-    elif base_str not in tags and current_version == base_str:
-        # Initial release for this base version has not been tagged yet.
-        next_ver = base_str
-        next_code = max(base_code, current_code)
-    else:
-        rev = cur_rev + 1
-        while f"{base_str}-r{rev}" in tags:
-            rev += 1
-        next_ver = f"{base_str}-r{rev}"
-        next_code = max(base_code, current_code + 1)
-    return next_ver, next_code
+def compute_timestamp_version_code(
+    current_code: int,
+    now_utc: datetime.datetime,
+) -> int:
+    # Monotonic 9-digit UTC timestamp code (YYMMDDHH * 10, safe within signed int32 until 2099).
+    ts_code = int(now_utc.strftime("%y%m%d%H")) * 10
+    return max(ts_code, current_code + 1)
 
 
 def git_existing_tags(root: Path) -> set[str]:
@@ -794,12 +781,20 @@ def update_module_prop(
 
 
 def update_update_json(
-    path: Path, module_id: str, version: str, version_code: int, repo_slug: str
+    path: Path,
+    module_id: str,
+    display_version: str,
+    release_tag: str,
+    version_code: int,
+    repo_slug: str,
 ) -> None:
     payload = {
-        "version": version,
+        "version": display_version,
         "versionCode": version_code,
-        "zipUrl": f"https://github.com/{repo_slug}/releases/download/{version}/{module_id}-{version}.zip",
+        "zipUrl": (
+            f"https://github.com/{repo_slug}/releases/download/"
+            f"{release_tag}/{module_id}-{release_tag}.zip"
+        ),
         "changelog": f"https://raw.githubusercontent.com/{repo_slug}/main/CHANGELOG.md",
     }
     write_lf(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
@@ -807,7 +802,8 @@ def update_update_json(
 
 def prepend_changelog(
     path: Path,
-    version: str,
+    display_version: str,
+    release_tag: str,
     version_code: int,
     changes: list[dict],
     bundled: dict[int, dict[str, str]],
@@ -819,12 +815,11 @@ def prepend_changelog(
     existing = path.read_text(encoding="utf-8")
     if marker not in existing:
         raise RuntimeError(f"CHANGELOG marker missing in {path}")
-    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     entry_lines = [
         "",
-        f"## {version} ({today})",
+        f"## {display_version}",
         "",
-        f"- `versionCode`: `{version_code}`",
+        f"- Tag: `{release_tag}` (`versionCode`: `{version_code}`)",
     ]
     if changes:
         for ch in changes:
@@ -835,13 +830,13 @@ def prepend_changelog(
             )
     else:
         entry_lines.append(
-            f"- {note or 'Module release rebuilt with current verified multi-generation PJZ110 images.'}"
+            f"- {note or 'Bundled verified multi-generation PJZ110 images.'}"
         )
     summary = ", ".join(
         f"ColorOS {g} `{bundled[g]['version']}`" for g in sorted(bundled)
     )
     entry_lines.append(f"- Bundled PJZ110 images: {summary}")
-    if f"\n## {version} (" in existing:
+    if f"- Tag: `{release_tag}`" in existing:
         return
     entry = "\n".join(entry_lines) + "\n"
     updated = existing.replace(marker, marker + "\n" + entry, 1)
@@ -851,7 +846,8 @@ def prepend_changelog(
 def render_release_notes(
     repo_slug: str,
     module_id: str,
-    version: str,
+    display_version: str,
+    release_tag: str,
     version_code: int,
     changes: list[dict],
     bundled: dict[int, dict[str, str]],
@@ -864,8 +860,8 @@ def render_release_notes(
     lines = [
         "針對 **OnePlus 13 中國版 (`PJZ110`, `prjname=23821`)** 於 **AOSP（LineageOS / Evolution X / crDroid 等）** 與 **OxygenOS 15 / 16 / 17** 的通用訊號修復模組。",
         "",
-        f"- **版本**：`{version}`（`versionCode`: `{version_code}`）",
         f"- **內建官方 `PJZ110` 韌體**：{gens_label}",
+        f"- **發行標籤**：`{release_tag}`（`versionCode`: `{version_code}`）",
         "- **核心機制**：開機時動態複製原生 `oplusstanvbk` SELinux context（AOSP 自動套用 `vendor_modem_efs_partition_device`、OxygenOS 自動套用 `vendor_custom_ab_block_device`），並依 `ro.vendor.build.fingerprint` 精準判別底層 Vendor 代數（不誤受 Android 17 AOSP SDK 37 干擾）。",
         "",
     ]
@@ -884,12 +880,12 @@ def render_release_notes(
         [
             "### 內建映像與校驗表",
             "",
-            "| 項目 | 版本 / OTA 編號 | 大小 (Bytes) | SHA-256 |",
+            "| 項目 | 韌體版本 / OTA 編號 | 大小 (Bytes) | SHA-256 |",
             "| --- | --- | ---: | --- |",
         ]
     )
     if zip_name and zip_sha256:
-        lines.append(f"| `{zip_name}` | `{version}` | — | `{zip_sha256}` |")
+        lines.append(f"| `{zip_name}` | `{display_version}` | — | `{zip_sha256}` |")
     for g in sorted(bundled):
         m = bundled[g]
         ota = m.get("ota_version") or m["version"]
@@ -906,9 +902,15 @@ def render_release_notes(
     return "\n".join(lines)
 
 
-def build_release_title(bundled: dict[int, dict[str, str]]) -> str:
-    parts = [f"ColorOS {g} ({bundled[g]['version']})" for g in sorted(bundled)]
-    return "OnePlus 13 Signal Fix (AOSP & OOS) · " + " / ".join(parts)
+def build_release_title(
+    bundled: dict[int, dict[str, str]],
+    now_utc: datetime.datetime,
+) -> str:
+    versions = " / ".join(bundled[g]["version"] for g in sorted(bundled))
+    return (
+        f"OnePlus 13 Signal Fix (AOSP & OOS) · ColorOS {versions} · "
+        f"{now_utc.strftime('%Y-%m-%d')}"
+    )
 
 
 # --- CLI Entrypoints ---------------------------------------------------------
@@ -1036,28 +1038,34 @@ def cmd_sync(args: argparse.Namespace) -> int:
         print("ERROR: no bundled firmware images available after sync.", file=sys.stderr)
         return 1
 
-    highest_fw = max(
-        (parse_fw_tuple(m["version"]) for m in bundled.values() if parse_fw_tuple(m["version"])),
-        default=(0, 0, 0, 0),
-    )
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
     changed = bool(changes)
-    tags = git_existing_tags(root)
-    next_version, next_code = compute_next_module_version(
-        highest_fw=highest_fw,
-        current_version=current_version,
-        current_code=current_code,
-        changed=changed,
-        force_bump=args.force_release,
-        existing_tags=tags,
-    )
-
     should_release = changed or args.force_release
+    tags = git_existing_tags(root)
+
+    if should_release:
+        display_version = build_display_label(bundled, now_utc)
+        release_tag = build_release_tag(bundled, now_utc, existing_tags=tags)
+        next_code = compute_timestamp_version_code(current_code, now_utc)
+    else:
+        display_version = current_version
+        release_tag = ""
+        next_code = current_code
+
     if should_release and not args.no_meta_update:
-        update_module_prop(root / "module.prop", next_version, next_code, args.repo)
-        update_update_json(root / "update.json", module_id, next_version, next_code, args.repo)
+        update_module_prop(root / "module.prop", display_version, next_code, args.repo)
+        update_update_json(
+            root / "update.json",
+            module_id,
+            display_version,
+            release_tag,
+            next_code,
+            args.repo,
+        )
         prepend_changelog(
             root / "CHANGELOG.md",
-            next_version,
+            display_version,
+            release_tag,
             next_code,
             changes,
             bundled,
@@ -1068,19 +1076,21 @@ def cmd_sync(args: argparse.Namespace) -> int:
         "changed": changed,
         "should_release": should_release,
         "module_id": module_id,
-        "version": next_version,
+        "display_version": display_version,
+        "release_tag": release_tag,
         "version_code": next_code,
-        "release_title": build_release_title(bundled),
+        "release_title": build_release_title(bundled, now_utc),
         "changes": changes,
         "bundled": {str(g): bundled[g] for g in sorted(bundled)},
     }
     if args.report_json:
         write_lf(Path(args.report_json), json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    if args.notes_out:
+    if args.notes_out and should_release:
         notes = render_release_notes(
             repo_slug=args.repo,
             module_id=module_id,
-            version=next_version,
+            display_version=display_version,
+            release_tag=release_tag,
             version_code=next_code,
             changes=changes,
             bundled=bundled,
@@ -1089,7 +1099,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     print(
         f"Sync summary: changed={changed}, should_release={should_release}, "
-        f"version={next_version}, versionCode={next_code}"
+        f"display='{display_version}', tag='{release_tag}', versionCode={next_code}"
     )
     return 0
 
@@ -1102,7 +1112,8 @@ def cmd_finalize_notes(args: argparse.Namespace) -> int:
     notes = render_release_notes(
         repo_slug=args.repo,
         module_id=report["module_id"],
-        version=report["version"],
+        display_version=report["display_version"],
+        release_tag=report["release_tag"],
         version_code=int(report["version_code"]),
         changes=report["changes"],
         bundled=bundled,

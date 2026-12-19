@@ -43,7 +43,7 @@
 ## 安裝與使用
 
 1. 若已安裝舊版 `fix-signal-oneplus13`，請先於 Root 管理器內停用或移除（安裝腳本亦會自動攔截衝突避免兩套模組競搶 loop 裝置）。
-2. 前往 [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases) 下載最新 `fix-signal-oneplus13-aosp-<版本>.zip`。
+2. 前往 [Releases](https://github.com/hot-YUser/fix-signal-oneplus13-aosp/releases) 下載最新 `fix-signal-oneplus13-aosp-<內建ColorOS版本>-<日期時間>.zip`。
 3. 透過 BakaSU / KernelSU / KernelSU-Next / SukiSU-Nova / Magisk / APatch 刷入並重新開機。
 4. 在 Root 管理器點選模組的 **Action（執行）** 按鈕，可隨時唯讀檢視偵測到的代數、掛載目標、SELinux 標籤、`rmt_storage` 開檔狀態與 `post-fs-data.log`。
 5. 若需手動指定代數（例如刷入未標註 OnePlus Vendor 指紋的非官方測試 ROM）：

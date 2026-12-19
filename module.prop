@@ -1,7 +1,7 @@
 id=fix-signal-oneplus13-aosp
 name=Fix Signal for OnePlus 13 (AOSP & OOS)
 version=ColorOS 15.0.0.861 / 16.0.10.501 / 17.0.2.300 (2026-12-19)
-versionCode=261219200
+versionCode=261219201
 author=hot-YUser (based on K58 & rapperskull)
 description=Signal fix for OnePlus 13 CN (PJZ110) on AOSP (LineageOS / Evolution X / crDroid) & OxygenOS 15/16/17 with dynamic SELinux context and automatic vendor generation detection.
 updateJson=https://raw.githubusercontent.com/hot-YUser/fix-signal-oneplus13-aosp/main/update.json

@@ -13,7 +13,7 @@
 - **自動化管線**：
   - `.github/scripts/sync_firmware.py`：並查 `roms.danielspringer.at`、OPLUS 中國區官方 OTA v2 API、`stmtc233/oneplus_archive`，以 HTTP 206 Range 自官方 `payload.bin` 萃取 `oplusstanvbk` 並核對 Protobuf 內建 SHA-256 與 4096 對齊；預設僅將有實際異動的代數列入發布目標，並各別維護 `updates/<代數>.json`。
   - `.github/workflows/lint.yml`：`shellcheck -x -s sh`、`python3 -m unittest`、`build.sh` 分代打包冒煙、CRLF 檢查（含 `updates/*.json`）、執行權限（`100755`）檢查。
-  - `.github/workflows/sync_and_release.yml`：每 6 小時自動排程（亦支援 `workflow_dispatch` 與 `repository_dispatch: upstream-updated`），同步韌體後**只建置並發布有異動的代數 ZIP**，通過門禁才自動提交、建立 UTC Annotated Tag、更新對應 `updates/<代數>.json` 與 `CHANGELOG.md` 並發布 Release。
+  - `.github/workflows/sync_and_release.yml`：採 `repository_dispatch: upstream-updated` 與 `workflow_dispatch` 事件驅動（不設空轉排程），同步韌體後**只建置並發布有異動的代數 ZIP**，通過門禁才自動提交、建立 UTC Annotated Tag、更新對應 `updates/<代數>.json` 與 `CHANGELOG.md` 並發布 Release。
 
 ## 硬規則
 

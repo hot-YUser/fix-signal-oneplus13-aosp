@@ -71,7 +71,7 @@ HTTP_PROFILES = [
     },
 ]
 
-VER_RE = re.compile(r"^PJZ110_(\d+)\.(\d+)\.(\d+)\.(\d+)(?:\([^)]*\))?")
+VER_RE = re.compile(r"^PJZ110_(\d+)\.(\d+)\.(\d+)\.(\d+)(?:\(([^)]*)\))?")
 RAW_VER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$")
 URL_REDACT_RE = re.compile(r"https?://\S+")
 
@@ -81,10 +81,15 @@ def redact(text: str) -> str:
 
 
 def parse_fw_tuple(version: str) -> tuple[int, int, int, int] | None:
-    m = RAW_VER_RE.match(version.strip())
+    s = version.strip()
+    m = RAW_VER_RE.match(s)
+    if m:
+        return tuple(int(m.group(i)) for i in range(1, 5))  # type: ignore[return-value]
+    m = VER_RE.match(s)
     if not m:
-        m = VER_RE.match(version.strip())
-    if not m:
+        return None
+    region = (m.group(5) or "").strip()
+    if region and region != "CN01":
         return None
     return tuple(int(m.group(i)) for i in range(1, 5))  # type: ignore[return-value]
 

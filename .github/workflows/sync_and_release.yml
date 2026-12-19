@@ -1,10 +1,8 @@
 name: Sync ColorOS Firmware & Release
 
 on:
-  schedule:
-    # Automatically check official PJZ110 ColorOS firmware every 6 hours.
-    # Only generations with actual upstream updates are rebuilt and released.
-    - cron: '23 */6 * * *'
+  # Triggered on-demand via external upstream watcher (repository_dispatch) or manual dispatch,
+  # avoiding empty scheduled Actions runs when no new ColorOS firmware has been published.
   repository_dispatch:
     types: [upstream-updated]
   workflow_dispatch:

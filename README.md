@@ -55,11 +55,11 @@
 
 ## 全自動增量追蹤與發版流程
 
-`.github/workflows/sync_and_release.yml` 每 6 小時自動巡檢（亦支援手動 `workflow_dispatch` 與外部 `repository_dispatch` 事件 `upstream-updated`）：
+`.github/workflows/sync_and_release.yml` 採事件驅動（`repository_dispatch: upstream-updated` 與手動 `workflow_dispatch`），不設空轉定時排程，僅在偵測到上游新韌體或手動指定重發時才執行建置：
 
 1. **三源並查**：依序查詢 `roms.danielspringer.at` OTA 目錄 API、官方 OPLUS 中國區 OTA v2 伺服器（`PJZ110`）、以及備援 GitHub 韌體倉（`stmtc233/oneplus_archive`），自動涵蓋 ColorOS 15、16、17 及未來新代數。
 2. **HTTP Range 精準萃取與雜湊驗證**：直接透過 HTTP 206 Range 自官方 ~9 GB 全量包讀取約 1.1 MB 的 `oplusstanvbk` 分區資料，並以 `payload.bin` 內建的 Protobuf `new_partition_info.hash`（SHA-256）與 4096 位元組對齊強制校驗；臨時 CDN 網址不寫入日誌或倉庫。
-3. **只重編與發布有異動的代數**：未來排程巡檢若只有單一代數（例如 ColorOS 17）出現上游新韌體，GitHub Actions 只會建置並發布該代數的獨立 ZIP（標籤格式 `ColorOS17-<韌體版本>-<UTC時間>`），並只更新對應的 `updates/17.json`，未變動代數的更新來源維持不動。
+3. **只重編與發布有異動的代數**：若只有單一代數（例如 ColorOS 17）出現上游新韌體，GitHub Actions 只會建置並發布該代數的獨立 ZIP（標籤格式 `ColorOS17-<韌體版本>-<UTC時間>`），並只更新對應的 `updates/17.json`，未變動代數的更新來源維持不動。
 4. **發版前門禁**：任何新韌體提交前必經 `shellcheck -x -s sh`、全量離線 Python 單元測試（含 AOSP / OxygenOS 動態 SELinux 與單代 ZIP 模擬）、CRLF 檢查與 `build.sh` 打包驗證，通過後才推送提交、建立帶 UTC 時間戳的 Annotated Tag、更新 `updates/<代數>.json` 與 `CHANGELOG.md` 並發布 GitHub Release。
 
 ---
@@ -71,7 +71,7 @@
 ├── scripts/sync_firmware.py           # 多源 PJZ110 追蹤器與 HTTP Range payload.bin 萃取校驗工具
 └── workflows/
     ├── lint.yml                       # ShellCheck、單元測試、CRLF 與執行權限門禁
-    └── sync_and_release.yml           # 定時自動增量同步官方韌體、驗證、分代打包與發版
+    └── sync_and_release.yml           # 事件驅動增量同步官方韌體、驗證、分代打包與發版
 nvbk/
 ├── 15/                                # ColorOS 15 最新 PJZ110 oplusstanvbk.img + firmware.prop
 ├── 16/                                # ColorOS 16 最新 PJZ110 oplusstanvbk.img + firmware.prop

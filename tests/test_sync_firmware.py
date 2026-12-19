@@ -45,6 +45,7 @@ class SyncFirmwareTests(unittest.TestCase):
     def test_parse_fw_tuple(self):
         self.assertEqual(sf.parse_fw_tuple("PJZ110_17.0.2.300(CN01)"), (17, 0, 2, 300))
         self.assertEqual(sf.parse_fw_tuple("16.0.10.501"), (16, 0, 10, 501))
+        self.assertIsNone(sf.parse_fw_tuple("PJZ110_16.0.0.212(EX01)"))
         self.assertIsNone(sf.parse_fw_tuple("CPH2653_16.0.10.600(EX01)"))
 
     def test_per_generation_labels_tags_and_monotonic_timestamp_code(self):

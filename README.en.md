@@ -53,11 +53,11 @@ During installation, `customize.sh` reads `ro.vendor.build.fingerprint` / `ro.od
 
 ## Automated Incremental Tracking & CI
 
-`.github/workflows/sync_and_release.yml` runs every 6 hours (plus `workflow_dispatch` and `repository_dispatch: upstream-updated`):
+`.github/workflows/sync_and_release.yml` is event-driven (`repository_dispatch: upstream-updated` and manual `workflow_dispatch`), avoiding empty scheduled Actions runs when no new firmware is published:
 
 1. **Multi-source discovery**: Merges official `PJZ110` candidates from `roms.danielspringer.at`, the official OPLUS CN OTA v2 API, and `stmtc233/oneplus_archive` across ColorOS 15, 16, 17, and future major generations.
 2. **HTTP Range extraction & cryptographic verification**: Fetches only ~1.1 MB (`oplusstanvbk`) from ~9 GB official OTA packages over HTTP Range and verifies each image against `payload.bin`'s protobuf `new_partition_info.hash` (SHA-256) plus 4096-byte alignment. Ephemeral CDN URLs are never logged or stored.
-3. **Incremental per-generation releases**: Scheduled runs rebuild and publish **only the generation(s) that actually changed upstream** (e.g., tag `ColorOS17-17.0.3.400-YYYYMMDD-HHMM` containing only `fix-signal-oneplus13-aosp-ColorOS17-17.0.3.400.zip` and updating only `updates/17.json`), leaving unchanged generations untouched.
+3. **Incremental per-generation releases**: Rebuilds and publishes **only the generation(s) that actually changed upstream** (e.g., tag `ColorOS17-17.0.3.400-YYYYMMDD-HHMM` containing only `fix-signal-oneplus13-aosp-ColorOS17-17.0.3.400.zip` and updating only `updates/17.json`), leaving unchanged generations untouched.
 4. **Pre-release gate**: Enforces `shellcheck -x -s sh`, offline Python unit tests, CRLF checks, and `build.sh` per-generation packaging before committing, tagging (UTC annotated tag), updating `updates/<gen>.json` / `CHANGELOG.md`, and publishing a GitHub Release.
 
 ---
